@@ -215,6 +215,95 @@ def get_book_metadata(book_id: str, volume: int = 1, page: int = 2):
     }
 
 
+@mcp.tool()
+def search_library(
+    query: str,
+    page: int = 1,
+    max_pages: int = 3,
+    limit: int = 30
+):
+    """
+    مدرسہ فقاہت کی پوری کتابی لائبریری میں عبارت تلاش کریں۔
+    نتائج میں کتاب، جلد، صفحہ، اقتباس اور اصل لنک شامل ہیں۔
+    """
+    query = query.strip()
+
+    if not query:
+        return {"error": "تلاش کی عبارت درج کریں۔"}
+
+    page = max(1, page)
+    max_pages = max(1, min(max_pages, 10))
+    limit = max(1, min(limit, 100))
+
+    results = []
+    seen = set()
+    pages_checked = 0
+
+    for current_page in range(page, page + max_pages):
+        url = f"{BASE}/search?query={quote(query)}&page={current_page}"
+
+        try:
+            soup = get_soup(url)
+        except requests.RequestException as exc:
+            return {
+                "error": str(exc),
+                "pages_checked": pages_checked,
+                "results": results
+            }
+
+        pages_checked += 1
+
+        for link in soup.find_all("a", href=True):
+            href = urljoin(BASE, link["href"])
+
+            match = re.search(r"/(\d+)/(\d+)/(\d+)(?:\?|$)", href)
+            if not match:
+                continue
+
+            book_id, volume, book_page = match.groups()
+
+            if href in seen:
+                continue
+
+            seen.add(href)
+
+            title = link.get_text(" ", strip=True)
+
+            # تلاش کے نتیجے کے اردگرد موجود عبارت
+            container = link.parent
+            for _ in range(3):
+                if container and len(container.get_text(" ", strip=True)) > 100:
+                    break
+                if container:
+                    container = container.parent
+
+            excerpt = (
+                container.get_text(" ", strip=True)
+                if container else title
+            )
+
+            results.append({
+                "book_id": book_id,
+                "title": title,
+                "volume": int(volume),
+                "page": int(book_page),
+                "excerpt": excerpt[:2500],
+                "source_url": href
+            })
+
+            if len(results) >= limit:
+                break
+
+        if len(results) >= limit:
+            break
+
+    return {
+        "query": query,
+        "pages_checked": pages_checked,
+        "result_count": len(results),
+        "results": results
+    }
+
 if __name__ == "__main__":
     mcp.run(
         transport="streamable-http",
